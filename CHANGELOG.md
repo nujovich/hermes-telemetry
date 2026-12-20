@@ -23,6 +23,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   days are deleted at plugin load and at most once per 24h afterwards. Set
   `HERMES_TELEMETRY_ERROR_RETENTION_DAYS` to change the window; `0` keeps
   everything.
+- **Schema v20 → v21.** One forward-only data repair runs automatically on
+  first load: for every `(model, provider)` that already has a recorded
+  `free_paid_transitions` row, the exact-provider `known_free_models` row that
+  armed the trigger is retired (the `:free` variant and the bare id). The
+  `provider=''` wildcard sentinel and a sibling provider row for the same
+  model are never touched; idempotent (a second pass deletes nothing).
+
+### Fixed
+
+- **The free→paid notice is now genuinely one-shot (fires once per detection
+  event, not once per session).** `ONBOARDING.md` promises "a one-shot warning
+  … fires exactly once per detection event (pop-on-consume)", but the
+  `known_free_models` row that armed the trigger was never retired, so
+  `is_free_tier_transition()` kept matching it on every later paid call and the
+  session-keyed pending dict re-armed the notice in every new session.
+  `db.record_free_paid_transition()` now returns whether THIS call recorded the
+  flip and, in the same transaction, deletes the exact `(model, provider)`
+  `known_free_models` row; `post_api_request` only arms the notice for a newly
+  recorded flip; `_migrate_v21` retires the row for flips already persisted.
+  The `provider=''` wildcard sentinel and a sibling provider row (e.g.
+  `9router` next to `custom`) are untouched.
 
 ### Added
 

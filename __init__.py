@@ -538,19 +538,27 @@ def register(ctx) -> None:  # noqa: ANN001
                 db.is_known_free_model(effective_model, provider)
                 or db.is_free_tier_transition(effective_model, provider)
             ):
-                with _pending_free_paid_lock:
-                    if session_id not in _pending_free_paid_alerts:
+                # Persist for the dashboard free→paid widget, and arm the
+                # one-shot notice ONLY when this call recorded a NEW flip.
+                # record_free_paid_transition() returns True for exactly one
+                # caller per (model, provider): the INSERT OR IGNORE is the
+                # one-shot gate, and it also retires the known_free row that
+                # armed the trigger (same transaction) so the trigger cannot
+                # re-arm on the next paid call or the next session.
+                is_new_flip = db.record_free_paid_transition(
+                    effective_model, provider, session_id, cost
+                )
+                if is_new_flip:
+                    with _pending_free_paid_lock:
                         _pending_free_paid_alerts[session_id] = (effective_model, cost)
-                # Persist for the dashboard free→paid widget. INSERT OR IGNORE
-                # keeps only the first flip per (model, provider) — re-runs of
-                # the same paid model do not overwrite the detection point.
-                db.record_free_paid_transition(effective_model, provider, session_id, cost)
                 tele_log.info(
-                    "free→paid transition detected: model=%r provider=%r cost=%.6f session=%s",
+                    "free→paid transition detected: model=%r provider=%r cost=%.6f "
+                    "session=%s new_flip=%s",
                     effective_model,
                     provider,
                     cost,
                     session_id,
+                    is_new_flip,
                 )
 
             db.record_llm_call(
