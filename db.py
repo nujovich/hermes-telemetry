@@ -48,7 +48,7 @@ except ImportError:  # pragma: no cover - db.py loaded standalone (no package co
 
 logger = logging.getLogger(__name__)
 
-_SCHEMA_VERSION = 20
+_SCHEMA_VERSION = 21
 _local = threading.local()
 
 # Serializes first-time schema setup across threads. Each thread opens its own
@@ -186,6 +186,7 @@ def _ensure_schema(conn: sqlite3.Connection) -> None:
     _migrate_v18(conn)
     _migrate_v19(conn)
     _migrate_v20(conn)
+    _migrate_v21(conn)
 
 
 def _migrate_v2(conn: sqlite3.Connection) -> None:
@@ -829,6 +830,62 @@ def _migrate_v20(conn: sqlite3.Connection) -> None:
             "INSERT OR IGNORE INTO schema_version(version, applied_at) VALUES (20, ?)",
             (_utcnow(),),
         )
+
+
+def _migrate_v21(conn: sqlite3.Connection) -> None:
+    """Retire the known_free_models row of an ALREADY-recorded free→paid flip.
+
+    ``is_free_tier_transition(model, provider)`` keeps matching a stored
+    ``<model>:free`` row forever, and nothing ever retired that row after the
+    flip was recorded.  So for a model that flipped weeks ago the trigger stays
+    True on every subsequent paid call, and the notice re-arms in every new
+    session (the pending-alert dict is keyed by session_id).  The documented
+    contract (ONBOARDING.md: "a one-shot warning ... fires exactly once per
+    detection event") was violated for the lifetime of the store.
+
+    The fix has two halves and this migration is the data half: a
+    ``free_paid_transitions`` row is the record that the flip was DETECTED, so
+    the ``known_free_models`` row that armed it is retired — scoped to the
+    EXACT ``(model, provider)`` pair and to rows whose model is the known-free
+    variant that matched the paid id:
+
+      * ``(model=basename, provider)`` — the bare-id rename form, where the
+        row stored is the paid id itself (``is_known_free_model`` path); or
+      * ``(model=basename + ':free', provider)`` — the ``:free`` suffix dropped
+        (the live shape: a paid call to ``X`` matched the stored ``X:free``).
+
+    NEVER touched:
+      * the ``provider=''`` WILDCARD sentinel — a different row shape written
+        by ``backfill_known_free_models``, not the per-provider row that armed
+        this flip;
+      * a SIBLING provider row for the same model (e.g. ``9router`` next to
+        ``custom``) — only the exact provider pair that flipped is cleared;
+      * anything whose flip was never persisted (no transition row) — the
+        trigger must still arm for a genuinely new or unknown flip.
+
+    Idempotent: a second pass deletes nothing (the rows are gone).  The
+    migration deliberately does NOT delete the ``free_paid_transitions`` row
+    itself — it is the dashboard history.
+    """
+    cur = conn.execute("SELECT version FROM schema_version WHERE version = 21")
+    if cur.fetchone() is not None:
+        return
+
+    # Every persisted flip (exact provider) — pair (model, provider) from the
+    # transition table.  The paid id arrived at; the free row that armed it is
+    # either the id itself (bare rename) or id + ':free' (suffix dropped).
+    flips = conn.execute("SELECT DISTINCT model, provider FROM free_paid_transitions").fetchall()
+    for model, provider in flips:
+        for candidate in (model, model + ":free"):
+            conn.execute(
+                "DELETE FROM known_free_models WHERE model = ? AND provider = ?",
+                (candidate, provider),
+            )
+
+    conn.execute(
+        "INSERT OR IGNORE INTO schema_version(version, applied_at) VALUES (21, ?)",
+        (_utcnow(),),
+    )
 
 
 def _run_hours_ago_expr(hours: int) -> str:
@@ -2191,17 +2248,44 @@ def is_free_tier_transition(model: str, provider: str = "") -> bool:
     return False
 
 
+_FREE_PAID_KNOWN_FREE_PROVIDERS_SQL = (
+    "DELETE FROM known_free_models WHERE model = ? AND provider = ?"
+)
+
+
 def record_free_paid_transition(
     model: str,
     provider: str,
     session_id: str | None,
     first_paid_cost_usd: float,
-) -> None:
+) -> bool:
     """Persist the first time *model* (previously seen at $0) was charged.
 
     INSERT OR IGNORE — one row per (model, provider). ``first_free_seen_at`` is
     looked up from ``known_free_models`` so the dashboard can show how long
     the model was free before flipping.
+
+    One-shot contract (ONBOARDING.md): the notice fires exactly once per
+    detection event.  ``is_free_tier_transition()`` keeps matching the stored
+    ``<model>:free`` row FOREVER, so the same row that armed the flip would
+    re-arm it on every later paid call / every new session.  Retire it HERE,
+    in the same transaction as the transition insert, scoped to the EXACT
+    ``(model, provider)`` pair that flipped:
+
+      * never the ``provider=''`` wildcard sentinel (a different row shape —
+        written by ``backfill_known_free_models``, not the per-provider row
+        that armed this flip);
+      * never a sibling provider row for the same model (a store can hold the
+        same ``:free`` id under two providers, e.g. ``9router`` next to
+        ``custom``);
+      * only the candidate row(s) that could have armed THIS pair — the paid
+        id itself (bare rename) or ``id + ':free'`` (suffix dropped, the live
+        shape), and only a row of the exact provider.
+
+    Returns True only when THIS call inserted the transition row — i.e. it is
+    the one detection event that should arm the notice.  Re-runs of the same
+    paid model return False (INSERT OR IGNORE is a no-op; the DELETE is too):
+    the pair stays one-shot and idempotent.
     """
     conn = _get_conn()
     seen = conn.execute(
@@ -2211,12 +2295,26 @@ def record_free_paid_transition(
         (model, provider),
     ).fetchone()
     first_free_seen_at = seen[0] if seen else None
-    conn.execute(
-        "INSERT OR IGNORE INTO free_paid_transitions"
-        "(model, provider, detected_at, session_id, first_paid_cost_usd, first_free_seen_at)"
-        " VALUES (?, ?, ?, ?, ?, ?)",
-        (model, provider, _utcnow(), session_id, first_paid_cost_usd, first_free_seen_at),
-    )
+    now = _utcnow()
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        cur = conn.execute(
+            "INSERT OR IGNORE INTO free_paid_transitions"
+            "(model, provider, detected_at, session_id, first_paid_cost_usd, first_free_seen_at)"
+            " VALUES (?, ?, ?, ?, ?, ?)",
+            (model, provider, now, session_id, first_paid_cost_usd, first_free_seen_at),
+        )
+        is_new_flip = cur.rowcount > 0
+        for candidate in (model, model + ":free"):
+            conn.execute(
+                _FREE_PAID_KNOWN_FREE_PROVIDERS_SQL,
+                (candidate, provider),
+            )
+        conn.execute("COMMIT")
+    except Exception:
+        conn.execute("ROLLBACK")
+        raise
+    return is_new_flip
 
 
 # ---------------------------------------------------------------------------

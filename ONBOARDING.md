@@ -1270,12 +1270,24 @@ the operator is aware of the change.
    provider)` returns `True` (explicit input=0 AND output=0; a paid model's zero-token $0 call no longer qualifies — issue #89) → `record_free_model(model, provider)` inserts the
    pair into `known_free_models` (INSERT OR IGNORE).
 2. A later `post_api_request` fires with `cost > 0.0`. The plugin checks
-   `is_known_free_model(model, provider)` — if `True`, it queues a pending alert
-   in `_pending_free_paid_alerts: dict[str, tuple[str, float]]` (module-level in
-   `__init__.py`), mapping `session_id → (model, cost)`.
+   `is_known_free_model(model, provider)` (or `is_free_tier_transition(...)` for
+   the `:free`-suffix-removed rename case) — if `True`, it records the flip via
+   `db.record_free_paid_transition(...)`, which returns `True` only for the call
+   that actually inserts the `free_paid_transitions` row. That call queues a
+   pending alert in `_pending_free_paid_alerts: dict[str, tuple[str, float]]`
+   (module-level in `__init__.py`), mapping `session_id → (model, cost)`.
 3. The next `pre_llm_call` for that session pops the pending alert and injects a
    one-shot warning into the conversation context. The alert fires exactly once per
    detection event (pop-on-consume).
+
+**How the one-shot contract holds:** the same `record_free_paid_transition`
+transaction that records the flip deletes the exact `(model, provider)`
+`known_free_models` row that armed the trigger (the `:free` variant and the bare
+id). With that row gone, `is_free_tier_transition()` stops matching, so later
+paid calls do not re-arm the notice in a new session. The `provider=''`
+wildcard sentinel and a sibling provider row for the same model are never
+touched. `_migrate_v21` applies the same retirement to flips already recorded
+before the fix.
 
 `pre_llm_call` now handles two independent injection paths: budget alerts (one per
 window per scope, anti-spam via `budget_alerts` table) and free→paid alerts (one
