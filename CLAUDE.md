@@ -27,7 +27,7 @@ Documentation and comments in this repo can be stale. The source is the only aut
 - Any claim about hook firing order or frequency ("fires once per turn", etc.)
 - Any PluginContext method not already listed in `ONBOARDING.md § PluginContext API`
 - **Dashboard slot names** — the shell only renders slots from its catalogue
-  (`website/docs/user-guide/features/extending-the-dashboard.md`
+  (`apps/docs/content/en/user-guide/features/extending-the-dashboard.md`
   § *Slot catalogue*). `registerSlot()` with an unknown name is a silent no-op
   (widget loads, never mounts). NEVER propose a slot name without verifying it
   against that section — the catalogue grows, and any list in this repo is a
@@ -46,12 +46,14 @@ https://raw.githubusercontent.com/NousResearch/hermes-agent/main/<path>
 | File | What it covers |
 |------|----------------|
 | `hermes_cli/plugins.py` | PluginContext API, VALID_HOOKS, hook dispatch, pre_tool_call block semantics |
-| `agent/conversation_loop.py` | pre/post_llm_call, pre/post_api_request, on_session_* kwargs |
-| `tools/delegate_tool.py` | subagent_stop kwargs, child_status canonical values |
-| `model_tools.py` | post_tool_call kwargs |
+| `agent/turn_context.py` · `agent/turn_finalizer.py` | pre_llm_call · post_llm_call and on_session_end kwargs |
+| `agent/turn_api_request.py` · `agent/turn_response_intake.py` | pre_api_request · post_api_request kwargs |
+| `agent/conversation_loop.py` | on_session_start kwargs |
+| `agent/subagents/spawn.py` · `agent/subagents/results.py` | subagent_start · subagent_stop kwargs, child_status canonical values |
+| `tools/calls.py` | post_tool_call kwargs (`model_tools.py` is only a compatibility shim now) |
 | `cron/scheduler.py` | cron session_id format |
-| `agent/moa_loop.py` · `agent/auxiliary_client.py` · `hermes_cli/moa_config.py` | MoA virtual provider: reference/aggregator call mechanics (auxiliary `call_llm`, no hooks fire), preset config shape. See `ONBOARDING.md § Mixture of Agents (MoA)` |
-| `website/docs/user-guide/features/extending-the-dashboard.md` | Plugin SDK surface + dashboard slot catalogue (valid `registerSlot` names) |
+| `agent/moa_loop.py` · `agent/auxiliary_client.py` · `hermes_cli/moa_config.py` | MoA virtual provider: reference/aggregator call mechanics, preset config shape. Auxiliary calls do fire hooks now (`agent/auxiliary_hooks.py`); the plugin does not consume them yet (#163). See `ONBOARDING.md § Mixture of Agents (MoA)` |
+| `apps/docs/content/en/user-guide/features/extending-the-dashboard.md` | Plugin SDK surface + dashboard slot catalogue (valid `registerSlot` names) |
 
 ---
 
