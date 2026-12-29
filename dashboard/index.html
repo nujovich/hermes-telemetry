@@ -305,6 +305,7 @@
         <option value="global">Global</option>
         <option value="per_cron_job">Per Cron Job (default)</option>
         <option value="per_sender">Per Sender</option>
+        <option value="per_profile">Per Profile (default)</option>
       </select>
     </div>
     <div class="form-group">
@@ -768,7 +769,7 @@ function renderBudget(data) {
     const cls = s.level === 'hard' ? 'hard' : s.level === 'soft' ? 'soft' : 'ok';
     const label = escHtml(s.scope);
     const safeScope = s.scope.replace(/'/g, "\\'");
-    // Per-profile rows (scope_id set) are read-only: the edit modal only handles global scopes.
+    // Per-profile rows (scope_id set) are read-only: the edit modal only edits shared limits, not per-id overrides.
     const editBtn = s.scope_id ? '' : `<button class="budget-edit-btn" onclick="openBudgetModal('${safeScope}')">${i18n_t('Edit')}</button>`;
     const windowText = fmtBudgetWindow(s.window_start_utc, s.window_end_utc, s.viewer_timezone);
     html += `<div class="budget-item">

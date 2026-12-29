@@ -527,7 +527,10 @@ def test_budget_update_concurrent_no_lost_updates(serve_module, tmp_path):
     raw = yaml.safe_load(budget_path.read_text()) or {}
     budgets = raw.get("budgets", {})
     for i, (scope, window) in enumerate(combos):
-        assert budgets.get(scope, {}).get(f"{window}_usd") == float(i), (
+        node = budgets.get(scope, {})
+        if scope != "global":
+            node = node.get("default", {})
+        assert node.get(f"{window}_usd") == float(i), (
             f"{scope}/{window} lost update under concurrency"
         )
 
@@ -592,6 +595,108 @@ def test_api_budget_surfaces_per_profile_budgets(serve_module, tmp_path):
 
     # Global scope still present alongside the per-profile scopes.
     assert "global/daily" in by_scope
+
+
+def test_budget_update_per_profile_round_trip(serve_module, tmp_path):
+    """per_profile must be writable via POST /api/budget and surface in the panel.
+
+    Regression for #161: ALLOWED_SCOPES rejected per_profile, so the standalone
+    dashboard could not create or edit a profile-scoped budget even though chat
+    (/budget) and the CLI accept it. The form has no scope_id field, so the edit
+    lands in the shared default bucket, mirroring budget._resolve_limits.
+    """
+    import sqlite3
+
+    import yaml
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+
+    db_path = tmp_path / "telemetry.db"
+    conn = sqlite3.connect(db_path)
+    conn.execute(
+        "CREATE TABLE runs (started_at TEXT, cost_usd REAL, estimated_llm_calls INTEGER, "
+        "api_calls INTEGER, profile TEXT)"
+    )
+    conn.execute(
+        "INSERT INTO runs (started_at, cost_usd, estimated_llm_calls, api_calls, profile) "
+        "VALUES (?, ?, ?, ?, ?)",
+        (now_iso, 1.5, 0, 1, "faro"),
+    )
+    conn.commit()
+    conn.close()
+
+    budget_path = tmp_path / "budget.yaml"
+    budget_path.write_text("budgets: {}\n")
+
+    serve_module.DB_PATH = db_path
+    serve_module._local.c = None
+
+    # Create: per_profile daily limit via the same path the form uses.
+    updated = serve_module.api_budget_update(
+        {"scope": "per_profile", "window": "daily", "limit_usd": 20.0}, "UTC"
+    )
+    assert "error" not in updated, updated
+
+    # The write lands in the nested default bucket the engine reads from.
+    raw = yaml.safe_load(budget_path.read_text()) or {}
+    assert raw["budgets"]["per_profile"]["default"]["daily_usd"] == 20.0
+
+    # List: the panel now surfaces the profile-scoped budget.
+    out = serve_module.api_budget("UTC")
+    by_scope = {x["scope"]: x for x in out["budgets"]}
+    faro = by_scope["profile:faro/daily"]
+    assert faro["scope_id"] == "faro"
+    assert faro["limit"] == 20.0
+    assert faro["spent"] == 1.5
+
+    # Detail pre-fill resolves the default bucket, not a flat key.
+    detail = serve_module.api_budget_detail("per_profile", "daily", "UTC")
+    assert detail["limit_usd"] == 20.0
+
+
+@pytest.mark.parametrize(
+    ("scope", "engine_scope"),
+    [
+        ("global", "global"),
+        ("per_cron_job", "cron_job"),
+        ("per_sender", "sender"),
+        ("per_profile", "profile"),
+    ],
+)
+def test_budget_update_reaches_the_budget_engine(serve_module, scope, engine_scope):
+    """A limit saved from the form must be the limit the engine enforces.
+
+    per_cron_job / per_sender were written flat (`per_sender.daily_usd`) while
+    budget._resolve_limits reads `per_sender.default.daily_usd`: the dashboard
+    reported success and nothing was ever enforced. The leftover flat key is
+    dropped on the next save, and the detail endpoint must not present it as
+    active before that.
+    """
+    import yaml
+    from hermes_telemetry import budget, db
+
+    db._get_conn()
+    serve_module.DB_PATH = budget._budget_path().parent / "telemetry.db"
+    serve_module._local.c = None
+    nested = scope != "global"
+    seed = {"budgets": {scope: {"daily_usd": 99.0, "overrides": {"vip": {"daily_usd": 50.0}}}}}
+    budget._budget_path().write_text(yaml.safe_dump(seed if nested else {"budgets": None}))
+
+    if nested:
+        assert serve_module.api_budget_detail(scope, "daily", "UTC")["limit_usd"] is None
+
+    out = serve_module.api_budget_update(
+        {"scope": scope, "window": "daily", "limit_usd": 7.0}, "UTC"
+    )
+    assert "error" not in out, out
+
+    budget.reload_config()
+    assert budget._resolve_limits(engine_scope, "someone") == {"daily_usd": 7.0}
+    assert serve_module.api_budget_detail(scope, "daily", "UTC")["limit_usd"] == 7.0
+    if nested:
+        assert budget._resolve_limits(engine_scope, "vip") == {"daily_usd": 50.0}
+        raw = yaml.safe_load(budget._budget_path().read_text())
+        assert "daily_usd" not in raw["budgets"][scope]
 
 
 def test_budget_panel_edit_button_skips_per_profile_rows():

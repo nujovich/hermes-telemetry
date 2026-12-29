@@ -68,6 +68,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Per-cron-job and per-sender limits saved from the standalone dashboard are
+  now enforced (#161).** The budget form wrote them flat
+  (`per_sender.daily_usd`), but the budget engine reads
+  `per_sender.default.daily_usd`, so the save succeeded and the limit was never
+  applied. The form now writes the `default` bucket and also accepts
+  `per_profile`; per-id `overrides` are kept. **Action needed:** limits saved
+  this way in earlier versions stay inactive until you save them again from the
+  form (or move them under `default:` in `budget.yaml`).
 - **Setup wizard budget write is now lost-update safe (#155).** `/setup` and
   first-load setup write `budget.yaml` under the same flock as `/budget set` and
   the dashboard, re-read the file inside the lock, and merge instead of

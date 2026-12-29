@@ -215,6 +215,7 @@ var i18nRU = {
 "Page": "Стр.",
 "Per Cron Job (default)": "На крон-задачу (по умолчанию)",
 "Per Sender": "По отправителю",
+"Per Profile (default)": "По профилю (по умолчанию)",
 "Platform": "Платформа",
 "Platform: ${0}": "Платформа: ${0}",
 "Prev": "Ранее",
