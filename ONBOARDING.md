@@ -410,7 +410,7 @@ set (the `on_session_end` → `on_session_finalize` sequence ensures at least on
 of them fires).
 
 ### `subagent_start`
-Source: `tools/delegate_tool.py` (`_build_child_agent`)
+Source: `agent/subagents/spawn.py` (`_build_child_agent`)
 ```python
 parent_session_id: str
 parent_turn_id: str
@@ -427,7 +427,7 @@ child's own first `post_api_request` can race it. Now consumed by the plugin:
 `child_session_id` (schema v11, issue #49).
 
 ### `subagent_stop`
-Source: `tools/delegate_tool_results.py::_fire_subagent_stop_hooks` — the `invoke_hook("subagent_stop", …)` call
+Source: `agent/subagents/results.py::_fire_subagent_stop_hooks` — the `invoke_hook("subagent_stop", …)` call
 (exact line drifts across upstream commits; match by symbol, not line number).
 ```python
 parent_session_id: str
@@ -443,7 +443,7 @@ duration_ms: int
 `tool_call_history` is new upstream and **not consumed** by the plugin (the
 handler swallows it via `**_kw`). Its per-entry `status` is the only place
 upstream normalizes to `"unknown"`; `child_status` itself has no `"unknown"` value.
-**Carries `child_session_id`** — verified in `tools/delegate_tool_results.py`'s
+**Carries `child_session_id`** — verified in `agent/subagents/results.py`'s
 `subagent_stop` invocation (`child_session_id=getattr(child, "session_id", None)`). An earlier
 version of this doc claimed `subagent_stop` had no child session id; that was
 stale and is corrected here. It does **not** carry `child_subagent_id`, and
@@ -1512,7 +1512,7 @@ Hermes creates child `AIAgent` instances for `delegate_task`. Each child:
 total_duration_seconds}`) still carries no child `session_id`. But
 `subagent_start` fires with both `parent_session_id` and `child_session_id`
 before the child ever dispatches, and `subagent_stop` **does** carry
-`child_session_id` (verified in `tools/delegate_tool_results.py`'s `subagent_stop`
+`child_session_id` (verified in `agent/subagents/results.py`'s `subagent_stop`
 invocation; an earlier version of this doc claimed otherwise — that was stale). That pair is enough
 to build the full delegation tree without touching the `delegate_task` result
 at all.
@@ -2484,7 +2484,7 @@ Verified fields:
 ### Slot catalogue (verified 2026-08-24)
 
 The shell renders `<PluginSlot name="..." />` only for the names below. Source:
-`website/docs/user-guide/features/extending-the-dashboard.md` § *Slot catalogue*
+`apps/docs/content/en/user-guide/features/extending-the-dashboard.md` § *Slot catalogue*
 (upstream lines 577-604 at time of writing — prefer the section heading over the
 line numbers, which move).
 
@@ -2552,12 +2552,12 @@ If you need a visible surface and no slot fits, render the widget **inside
 Re-verify the catalogue against upstream before adding a slot:
 
 ```
-https://raw.githubusercontent.com/NousResearch/hermes-agent/main/website/docs/user-guide/features/extending-the-dashboard.md
+https://raw.githubusercontent.com/NousResearch/hermes-agent/main/apps/docs/content/en/user-guide/features/extending-the-dashboard.md
 ```
 
-Note the path: the doc lives under `website/docs/user-guide/features/`, not
-`docs/`. A wrong path here 404s silently, which is exactly how the old
-four-slot list survived long past its expiry.
+Note the path: the doc moved from `website/docs/` to `apps/docs/content/en/`
+(checked 2026-12-29). A wrong path here 404s silently, which is exactly how the
+old four-slot list survived long past its expiry.
 
 The SDK does not currently expose an `useActiveSession` hook, so
 `sessions:top` shows the most recent run instead of the per-row session.

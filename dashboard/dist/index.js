@@ -2,7 +2,7 @@
  * hermes-telemetry — Hermes dashboard plugin (IIFE, no build step).
  *
  * Verified against NousResearch/hermes-agent@main:
- *   - SDK shape:       website/docs/user-guide/features/extending-the-dashboard.md
+ *   - SDK shape:       apps/docs/content/en/user-guide/features/extending-the-dashboard.md
  *   - Loader:          hermes_cli/web_server.py::_discover_dashboard_plugins
  *   - Slot catalogue:  same doc, "Slot catalogue" table
  *

@@ -863,7 +863,7 @@ def register(ctx) -> None:  # noqa: ANN001
     # ------------------------------------------------------------------
     # subagent_stop
     # Fired when a delegated subagent finishes. No token data here, but it
-    # DOES carry child_session_id (verified against delegate_tool.py — the
+    # DOES carry child_session_id (verified against agent/subagents/results.py — the
     # in-repo doc claim that it does not is stale). We (1) log the proxy
     # tool_call row so subagent invocations stay visible in /stats, and
     # (2) finalize the delegation edge (stopped_at + child_status).
