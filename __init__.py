@@ -124,8 +124,11 @@ CRON_SESSION_RE = re.compile(r"^cron_(?P<job_id>.+)_\d{8}_\d{6}$")
 
 
 def _setup_log_file() -> None:
-    hermes_home = Path(os.environ.get("HERMES_HOME", Path.home() / ".hermes"))
-    log_dir = hermes_home / "telemetry"
+    from . import paths
+
+    # Log lives beside the DB, under the telemetry home (HERMES_TELEMETRY_HOME >
+    # HERMES_HOME > ~/.hermes) — see paths.py.
+    log_dir = paths.get_telemetry_home()
     log_dir.mkdir(parents=True, exist_ok=True)
     log_file = log_dir / "telemetry.log"
 
@@ -145,16 +148,14 @@ def _utcnow() -> str:
 def _try_pricing_refresh(log: logging.Logger) -> None:
     """Refresh pricing from remote sources once per 24h.
 
-    Uses a sentinel file (~/.hermes/telemetry/.pricing_refresh) to track
+    Uses a sentinel file (<telemetry home>/.pricing_refresh) to track
     last refresh time. Safe to call on every plugin load.
     """
     import time as _time
 
-    sentinel = (
-        Path(os.environ.get("HERMES_HOME", Path.home() / ".hermes"))
-        / "telemetry"
-        / ".pricing_refresh"
-    )
+    from . import paths
+
+    sentinel = paths.get_telemetry_home() / ".pricing_refresh"
     ttl = 86400  # 24h
     try:
         if sentinel.exists():
@@ -508,7 +509,18 @@ def register(ctx) -> None:  # noqa: ANN001
             cost = pricing.estimate_cost(
                 full_usage, effective_model, provider, core_price=core_price
             )
-            latency_ms = int(api_duration * 1000)
+            # api_duration arrives from the wire (untrusted, like the
+            # api_request_error path): a non-finite / non-numeric / missing
+            # value costs the latency field (NULL), never the row (#160). A
+            # finite but absurd value (negative, or beyond 24h) is also NULL:
+            # a huge int overflows SQLite INTEGER and would drop the row, and
+            # a negative one would skew AVG(latency_ms).
+            try:
+                latency_ms: int | None = int(float(api_duration) * 1000)
+            except (TypeError, ValueError, OverflowError):
+                latency_ms = None
+            if latency_ms is not None and not 0 <= latency_ms <= 86_400_000:
+                latency_ms = None
 
             # Provider-assumed pricing (issue #42): the cost is real spend, but it
             # used a source-ineligible (OpenRouter) rate because no source-eligible
@@ -574,6 +586,7 @@ def register(ctx) -> None:  # noqa: ANN001
                 turn_id=turn_id or None,
                 task_id=task_id or None,
                 api_request_id=api_request_id or None,
+                profile=getattr(ctx, "profile_name", None),
             )
 
             # Pricing snapshot (v14): capture the core-resolved tariff + provenance
@@ -817,6 +830,7 @@ def register(ctx) -> None:  # noqa: ANN001
                 # provides one, to the exact tool_call_id the model emitted).
                 turn_id=turn_id or None,
                 tool_call_id=tool_call_id or None,
+                profile=getattr(ctx, "profile_name", None),
             )
         except Exception as exc:
             _throttled_error("post_tool_call hook failed", exc)
@@ -890,6 +904,7 @@ def register(ctx) -> None:  # noqa: ANN001
                 # no tool_call_id for a delegation — the model never emitted
                 # one — so that column stays NULL here.
                 turn_id=parent_turn_id or None,
+                profile=getattr(ctx, "profile_name", None),
             )
             if child_session_id:
                 db.record_subagent_stop(
@@ -1126,8 +1141,18 @@ def register(ctx) -> None:  # noqa: ANN001
 
 
 def _db_path_info() -> str:
+    """The DB path the plugin ACTUALLY opens — never a guess from HERMES_HOME.
+
+    ``HERMES_TELEMETRY_HOME`` (the opt-in shared cost centre, see paths.py)
+    outranks ``HERMES_HOME``. Reading only ``HERMES_HOME`` here printed a path
+    the plugin never writes to when a shared cost centre is configured, which
+    sent an investigation looking for rows in the wrong store.
+    """
     try:
-        hermes_home = Path(os.environ.get("HERMES_HOME", Path.home() / ".hermes"))
-        return str(hermes_home / "telemetry" / "telemetry.db")
+        from . import paths as _paths
+    except ImportError:  # pragma: no cover - loaded standalone (no package context)
+        import paths as _paths  # type: ignore[no-redef]
+    try:
+        return str(_paths.get_telemetry_home() / "telemetry.db")
     except Exception:
         return "~/.hermes/telemetry/telemetry.db"

@@ -12,6 +12,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Schema v18 → v19.** One forward-only migration runs automatically on first
   load: it only adds `idx_llm_call_errors_ts` on `llm_call_errors(ts)` (no
   shape change, no data change).
+- **Schema v19 → v20.** One forward-only migration runs automatically on first
+  load. It adds `tool_calls.profile` and `llm_calls.profile` (both nullable
+  `TEXT`) plus `idx_tool_profile` / `idx_llm_profile`. Existing rows are
+  backfilled from their `runs.profile`; rows whose run carried no profile keep
+  **NULL** — the plugin could not resolve a profile for them, and NULL is the
+  honest value. `db.record_tool_call` / `db.record_llm_call` gain a `profile=`
+  keyword that defaults to `None`, so existing callers are unaffected.
 - **The failure ledger is now pruned.** Rows in `llm_call_errors` older than 30
   days are deleted at plugin load and at most once per 24h afterwards. Set
   `HERMES_TELEMETRY_ERROR_RETENTION_DAYS` to change the window; `0` keeps
@@ -33,6 +40,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the row is written. The prune uses a short (1s) busy timeout and skips quietly
   when the DB is busy; a skipped or failed prune is retried after 1h instead of
   24h, and never loses the ledger write or stalls plugin load. Nothing was added to the `pre_tool_call` path.
+
+### Added — Per-row profile attribution on `tool_calls` / `llm_calls` (schema v20)
+
+- `runs.profile` (v12) labels the *session* and is only present when the plugin
+  saw `ctx.profile_name`. Rows below `runs` carried no profile at all, so a
+  per-profile query over tool/llm traffic had nothing to filter on — the exact
+  query a shared cost centre (`HERMES_TELEMETRY_HOME`) runs. v20 stores the
+  owning profile on each `tool_calls` / `llm_calls` row, so the attribution is
+  self-describing: a row's profile no longer depends on its `runs` row having
+  resolved one.
+- New `profile=` keyword on `db.record_llm_call` / `db.record_tool_call`
+  (default `None`). The hooks pass `getattr(ctx, "profile_name", None)` on
+  `post_api_request`, `post_tool_call` and the `subagent_stop` proxy row. A
+  profile that cannot be resolved stores NULL, exactly as `runs` does.
+- `_migrate_v20` backfills existing rows from their `runs.profile` (rows that
+  already carry one are left alone) and creates `idx_tool_profile` /
+  `idx_llm_profile` — the indexes a per-profile filter on those columns needs.
+  Guarded on the version marker *and* on the columns, so a half-applied DB
+  self-heals; idempotent.
+- **Reader wired.** `dashboard/plugin_api.py::_calls_profile_clause` now prefers the
+  row's own ``profile`` column (schema v20) and falls back to the ``runs``
+  correlation for an unlabelled row — so the per-profile filter over tool/llm
+  traffic has a column to filter on after all. `dashboard/serve.py`'s
+  profile surfaces are run-level (they read `runs.profile`, which this PR does not
+  change), so there is no per-row profile surface to keep in sync.
 
 ### Fixed
 
@@ -56,6 +88,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Setup wizard honors `HERMES_TELEMETRY_HOME` (#159, wizard part).** Its
   `pricing.yaml` / `budget.yaml` / telemetry-dir paths now resolve through
   `paths.py`, matching the rest of the plugin and the budget lock.
+- **Remaining sites honor `HERMES_TELEMETRY_HOME` (#159).** The `/stats
+  providers` estimated-pricing footer, the embedded dashboard's `budget.yaml`
+  (`plugin_api._budget_path()`), the startup "SQLite at ..." log line, the 24h
+  `.pricing_refresh` sentinel and `telemetry.log` all resolve through the same
+  precedence as the DB (`HERMES_TELEMETRY_HOME` > `HERMES_HOME` > `~/.hermes`).
+  **Behavior change:** when `HERMES_TELEMETRY_HOME` is set, `telemetry.log` and
+  the `.pricing_refresh` sentinel move to `<HERMES_TELEMETRY_HOME>/telemetry/`;
+  installs that do not set it are unaffected. The old `telemetry.log` under
+  `HERMES_HOME` is left in place and can be deleted.
+- **A non-finite `api_duration` no longer drops the `llm_calls` row (#160).**
+  `post_api_request` converted the wire-supplied duration with a bare
+  `int(api_duration * 1000)`, so `NaN` / `inf` / a non-numeric string / `None`
+  raised and the row (and its `runs` totals) was lost. The duration is now
+  treated as untrusted, like on the `api_request_error` path: an unreadable
+  value is stored as `latency_ms = NULL` (readers use `AVG`, which ignores NULL,
+  so latency aggregates stay correct) and the cost and tokens are recorded.
+  Finite but out-of-range values (negative, or above 24h) are also stored as
+  NULL: a huge value would overflow SQLite INTEGER and drop the row, a negative
+  one would skew `AVG(latency_ms)`.
+
+### Fixed — dashboard reads visibility from state.db across all profile homes (#128)
+
+The dashboard now gathers the visibility set from `state.db.sessions.id`
+across the root telemetry home and every `profiles/*/` home, fixing both
+#128 topologies (dashboard run as default vs. named profile). The prior
+`sessions.json`-based filter was a legacy mirror that only held the current
+session per gateway key and missed CLI/TUI/subagent runs, sessions replaced
+by `/new` or `/reset`, and installs with `gateway.write_sessions_json: false`.
+
+The visibility set is bound as ONE parameter (a JSON array) and expanded
+inside SQLite via `json_each`, instead of one `?` per session id. The id set
+is a union of every profile's full session history under a shared home, and
+several dashboard queries bind TWO visibility clauses in one statement, so
+the per-id binding could exceed `SQLITE_MAX_VARIABLE_NUMBER` (999 on SQLite
+< 3.32) and raise "too many SQL variables" instead of returning rows.
 
 ## [0.10.0] - 2026-11-11
 
@@ -126,6 +193,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the budget engine). These rows are read-only: the edit modal only handles
   global scopes, so they render without an Edit button.
 
+
 ### Fixed — the `api_request_error` handler read the wrong payload shape
 
 - The handler declared top-level `api_kwargs` / `error_type` / `error_message` /
@@ -166,11 +234,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 The `retryable` and `api_duration` gaps were both found by a community reviewer.
 
-**Known, out of scope:** `__init__.py:383` (`latency_ms = int(api_duration * 1000)`)
-carries the same unguarded-coercion shape as the failure path fixed above. It is
-pre-existing on `main`, sits in the *success* path, and a non-finite `api_duration`
-there silently loses the `llm_calls` row and its `runs` totals. Deliberately not
-changed here — this change stays limited to the four requested items.
+**Known, out of scope (resolved in Unreleased, #160):** the success-path
+`latency_ms = int(api_duration * 1000)` in `post_api_request` carried the same
+unguarded-coercion shape as the failure path fixed above, and a non-finite
+`api_duration` there silently lost the `llm_calls` row and its `runs` totals. It
+was deliberately not changed in this release.
 
 ### Fixed — sync_profiles repair hint branches on plugin install state (#132)
 
@@ -286,6 +354,7 @@ than swallowed by the previous one's suppression.
   against the current `pricing.yaml`, refreshes the per-run rollup, and is
   dry-run by default (`--apply` to write). Rows whose model no longer resolves
   to an explicit price are skipped and reported, never zeroed.
+
 
 ## [0.9.1] - 2026-10-14
 
