@@ -750,8 +750,9 @@ v20 puts the label on the rows themselves:
   row. A profile that cannot be resolved stores NULL, same as `runs`.
 - `_migrate_v20` adds the two columns, creates `idx_tool_profile` /
   `idx_llm_profile`, and backfills existing rows from their run's
-  `runs.profile`. Guarded on the version marker *and* on the columns, so a
-  half-applied DB self-heals; idempotent.
+  `runs.profile`. Idempotent: the marker is written last, so an interrupted run
+  is retried on the next connect. A missing column is always re-added, but the
+  backfill and the indexes run only while the marker is absent.
 
 ---
 
