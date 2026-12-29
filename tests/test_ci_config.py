@@ -36,15 +36,25 @@ def test_ci_installs_ruff_from_the_pin_file():
     assert ".ruff-version" in ci, "CI must read the pin from .ruff-version"
 
 
+def test_ci_runs_on_pull_request_not_pull_request_target():
+    """GitHub blocks `pull_request_target` on public repos by default.
+
+    The run ends in startup_failure with zero jobs, so a PR shows no CI at all
+    instead of a red check. `pull_request` gives fork code the read-only,
+    secret-less token this workflow needs.
+    """
+    code = "\n".join(line.split("#", 1)[0] for line in CI_WORKFLOW.read_text().splitlines())
+    assert re.search(r"^  pull_request:\s*$", code, re.M), "CI must run on pull_request"
+    assert "pull_request_target" not in code
+    assert "allow-unsafe-pr-checkout" not in code
+
+
 def test_ruff_format_excludes_markdown():
     """Docs must not be at the mercy of the formatter's Markdown support.
 
     The Python blocks in README.md / ONBOARDING.md are hand-aligned reference
     tables; ruff 0.16.0 collapses that alignment and fails the check. Excluding
-    them keeps `ruff format --check .` deterministic across ruff versions — and
-    unlike the version pin, this takes effect for pull requests too, since
-    `pull_request_target` reads the workflow from the base branch but the config
-    from the PR checkout.
+    them keeps `ruff format --check .` deterministic across ruff versions.
     """
     pyproject = (ROOT / "pyproject.toml").read_text()
     assert re.search(r"^extend-exclude\s*=\s*\[[^\]]*\"\*\.md\"", pyproject, re.M), (
