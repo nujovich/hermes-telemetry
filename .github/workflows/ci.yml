@@ -4,31 +4,22 @@ on:
   push:
     branches: [main]
   workflow_dispatch: # manual trigger (useful for smoke-testing the workflow)
-  # pull_request_target (not pull_request) so CI runs on PRs from forks without
-  # the manual "Approve and run" gate. The workflow definition always comes from
-  # the base branch (main = trusted); each job explicitly checks out the PR head
-  # to exercise the contributor's code.
-  #
-  # SECURITY — this runs UNTRUSTED fork code in a pull_request_target context, so
-  # the checkout steps set allow-unsafe-pr-checkout: true. That is only safe here
-  # because ALL of the following hold:
-  #   * no secrets are referenced anywhere in this workflow;
-  #   * the token is read-only (permissions: contents: read below);
-  #   * nothing is cached (no actions/cache, no `cache:` on setup-python).
-  # If ANY of those change (add a secret, widen permissions, add a cache), this
-  # becomes a "pwn request" hole — revisit the trigger before doing so.
-  pull_request_target:
+  # pull_request, NOT pull_request_target: GitHub blocks pull_request_target on
+  # public repositories by default, so every PR run died with startup_failure
+  # and zero jobs. Nothing here needs the elevated trust anyway: no secrets, a
+  # read-only token. pull_request also reads this file from the PR's merge
+  # commit, so a workflow change is exercised by the PR that makes it, and the
+  # code under test is the PR merged into main rather than the bare PR head.
+  pull_request:
     branches: [main]
 
 # Least privilege: fork code executes here, so the token can only read a public
-# repo (which the fork author can do anyway). Do not widen without re-reading the
-# SECURITY note above.
+# repo (which the fork author can do anyway).
 permissions:
   contents: read
 
 concurrency:
-  # Scope by PR number (pull_request_target sets github.ref to the base branch,
-  # so all PRs would otherwise share one group and cancel each other).
+  # One group per PR (or per branch on push): a new push cancels the stale run.
   group: ci-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
@@ -39,14 +30,7 @@ jobs:
   lint:
     runs-on: ubuntu-latest
     steps:
-      # Check out the PR head under pull_request_target (defaults to base ref
-      # otherwise). On push events the ref is empty → checkout uses the default.
-      # allow-unsafe-pr-checkout is required to fetch fork code here; safe only
-      # under the constraints in the SECURITY note at the top of this file.
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.pull_request.head.sha }}
-          allow-unsafe-pr-checkout: true
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -111,11 +95,7 @@ jobs:
         python-version: ["3.8", "3.9", "3.10", "3.11", "3.12"]
 
     steps:
-      # See lint job: check out the PR head so tests run the contributor's code.
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.pull_request.head.sha }}
-          allow-unsafe-pr-checkout: true
 
       - name: Set up Python ${{ matrix.python-version }}
         uses: actions/setup-python@v5
