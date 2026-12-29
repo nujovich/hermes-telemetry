@@ -7,8 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-29
+
 ### Upgrade notes
 
+- **Check the limits you saved from the standalone dashboard.** Per-cron-job and
+  per-sender limits saved from its budget form were never enforced (#161). They
+  stay inactive after the upgrade until you save them again from the form, or
+  move them under `default:` in `budget.yaml`. Limits set with `/budget set`, the
+  CLI or by hand in the documented shape are not affected.
+- **With `HERMES_TELEMETRY_HOME` set, two files move.** `telemetry.log` and the
+  `.pricing_refresh` sentinel now live in `<HERMES_TELEMETRY_HOME>/telemetry/`.
+  The old `telemetry.log` under `HERMES_HOME` is left in place and can be
+  deleted. Installs that do not set the variable are unaffected.
 - **Schema v18 → v19.** One forward-only migration runs automatically on first
   load: it only adds `idx_llm_call_errors_ts` on `llm_call_errors(ts)` (no
   shape change, no data change).
@@ -57,14 +68,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `_migrate_v20` backfills existing rows from their `runs.profile` (rows that
   already carry one are left alone) and creates `idx_tool_profile` /
   `idx_llm_profile` — the indexes a per-profile filter on those columns needs.
-  Guarded on the version marker *and* on the columns, so a half-applied DB
-  self-heals; idempotent.
+  Idempotent, and retried on the next connect if it is interrupted.
 - **Reader wired.** `dashboard/plugin_api.py::_calls_profile_clause` now prefers the
   row's own ``profile`` column (schema v20) and falls back to the ``runs``
   correlation for an unlabelled row — so the per-profile filter over tool/llm
   traffic has a column to filter on after all. `dashboard/serve.py`'s
-  profile surfaces are run-level (they read `runs.profile`, which this PR does not
-  change), so there is no per-row profile surface to keep in sync.
+  profile surfaces are run-level (they read `runs.profile`), so nothing changes there.
+- Thanks to @kuehnberger for this one (#145) and for the #128 fix below.
 
 ### Fixed
 
@@ -73,9 +83,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`per_sender.daily_usd`), but the budget engine reads
   `per_sender.default.daily_usd`, so the save succeeded and the limit was never
   applied. The form now writes the `default` bucket and also accepts
-  `per_profile`; per-id `overrides` are kept. **Action needed:** limits saved
-  this way in earlier versions stay inactive until you save them again from the
-  form (or move them under `default:` in `budget.yaml`).
+  `per_profile`; per-id `overrides` are kept. See the upgrade notes.
 - **Setup wizard budget write is now lost-update safe (#155).** `/setup` and
   first-load setup write `budget.yaml` under the same flock as `/budget set` and
   the dashboard, re-read the file inside the lock, and merge instead of
@@ -85,18 +93,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `on_estimated` to the defaults but preserves `per_*` entries and other
   keys. An unparseable `budget.yaml` (or one whose top level is not a mapping)
   is left untouched and the wizard reports the failure instead of replacing it.
-- **Setup wizard honors `HERMES_TELEMETRY_HOME` (#159, wizard part).** Its
-  `pricing.yaml` / `budget.yaml` / telemetry-dir paths now resolve through
-  `paths.py`, matching the rest of the plugin and the budget lock.
-- **Remaining sites honor `HERMES_TELEMETRY_HOME` (#159).** The `/stats
-  providers` estimated-pricing footer, the embedded dashboard's `budget.yaml`
-  (`plugin_api._budget_path()`), the startup "SQLite at ..." log line, the 24h
-  `.pricing_refresh` sentinel and `telemetry.log` all resolve through the same
-  precedence as the DB (`HERMES_TELEMETRY_HOME` > `HERMES_HOME` > `~/.hermes`).
-  **Behavior change:** when `HERMES_TELEMETRY_HOME` is set, `telemetry.log` and
-  the `.pricing_refresh` sentinel move to `<HERMES_TELEMETRY_HOME>/telemetry/`;
-  installs that do not set it are unaffected. The old `telemetry.log` under
-  `HERMES_HOME` is left in place and can be deleted.
+- **Every telemetry file honors `HERMES_TELEMETRY_HOME` (#159).** The setup
+  wizard's paths, the `/stats providers` estimated-pricing footer, the embedded
+  dashboard's `budget.yaml` (`plugin_api._budget_path()`), the startup "SQLite at
+  ..." log line, the 24h `.pricing_refresh` sentinel and `telemetry.log` all
+  resolve through the same precedence as the DB (`HERMES_TELEMETRY_HOME` >
+  `HERMES_HOME` > `~/.hermes`).
 - **A non-finite `api_duration` no longer drops the `llm_calls` row (#160).**
   `post_api_request` converted the wire-supplied duration with a bare
   `int(api_duration * 1000)`, so `NaN` / `inf` / a non-numeric string / `None`
@@ -234,7 +236,7 @@ the per-id binding could exceed `SQLITE_MAX_VARIABLE_NUMBER` (999 on SQLite
 
 The `retryable` and `api_duration` gaps were both found by a community reviewer.
 
-**Known, out of scope (resolved in Unreleased, #160):** the success-path
+**Known, out of scope (resolved in 0.11.0, #160):** the success-path
 `latency_ms = int(api_duration * 1000)` in `post_api_request` carried the same
 unguarded-coercion shape as the failure path fixed above, and a non-finite
 `api_duration` there silently lost the `llm_calls` row and its `runs` totals. It
@@ -1148,6 +1150,7 @@ brings both surfaces up to date in lockstep. Verified against
 - MIT License
 - README with architecture, usage, screenshots
 
+[0.11.0]: https://github.com/nujovich/hermes-telemetry/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/nujovich/hermes-telemetry/compare/v0.9.1...v0.10.0
 [0.9.1]: https://github.com/nujovich/hermes-telemetry/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/nujovich/hermes-telemetry/compare/v0.8.0...v0.9.0

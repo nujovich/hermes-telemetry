@@ -29,6 +29,7 @@ Update the version string everywhere it lives — they must all agree:
 - [ ] `pyproject.toml` (`version = "X.Y.Z"`)
 - [ ] `plugin.yaml` (`version:` field, if present)
 - [ ] `__init__.py` (`__version__`, if present)
+- [ ] `dashboard/manifest.json` (`"version"`)
 
 The classic release bug is a tag that says `X.Y.Z` while `pyproject.toml` was never
 bumped. `grep -rn "PREV"` to confirm nothing is stale.

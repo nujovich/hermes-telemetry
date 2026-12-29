@@ -797,8 +797,8 @@ def _migrate_v20(conn: sqlite3.Connection) -> None:
     Storing the profile on each `tool_calls`/`llm_calls` row makes the
     attribution self-describing: every row carries the profile that produced
     it, whatever the session id looks like. Existing rows are backfilled from
-    their run where that run carries a profile. Guarded on the version marker
-    AND on the columns, so a half-applied DB self-heals; idempotent.
+    their run where that run carries a profile. Idempotent: the marker is written
+    last, so an interrupted run is retried on the next connect.
 
     Schema version 20, not 19: v19 is the error-ledger ``ts`` index that
     landed on main first.
