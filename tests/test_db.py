@@ -2095,7 +2095,11 @@ def test_migrate_v17_deletes_poisoned_free_rows_and_keeps_genuine_ones():
     db._ensure_schema(conn)
 
     kept = {(r[0], r[1]) for r in conn.execute("SELECT model, provider FROM known_free_models")}
-    assert kept == {("owl-alpha", "nous"), ("wild-free", "")}
+    # v17 keeps owl-alpha (genuine $0 evidence) and wild-free (wildcard sentinel).
+    # v21 then retires owl-alpha: its flip is already recorded in
+    # free_paid_transitions (the one-shot contract — the known_free row that
+    # armed the flip must not re-arm it). The wildcard sentinel is untouched.
+    assert kept == {("wild-free", "")}
     transitions = {
         (r[0], r[1]) for r in conn.execute("SELECT model, provider FROM free_paid_transitions")
     }
@@ -2104,7 +2108,7 @@ def test_migrate_v17_deletes_poisoned_free_rows_and_keeps_genuine_ones():
 
     # Idempotent: a second pass changes nothing.
     db._ensure_schema(conn)
-    assert conn.execute("SELECT COUNT(*) FROM known_free_models").fetchone()[0] == 2
+    assert conn.execute("SELECT COUNT(*) FROM known_free_models").fetchone()[0] == 1
     assert conn.execute("SELECT COUNT(*) FROM schema_version").fetchone()[0] == _SCHEMA_VERSION
 
 
@@ -2405,9 +2409,10 @@ def test_schema_v19_ts_index():
 
 def test_schema_version_recorded():
     conn = db._get_conn()
-    assert _SCHEMA_VERSION == 20
+    assert _SCHEMA_VERSION == 21
     assert conn.execute("SELECT 1 FROM schema_version WHERE version = 19").fetchone() is not None
     assert conn.execute("SELECT 1 FROM schema_version WHERE version = 20").fetchone() is not None
+    assert conn.execute("SELECT 1 FROM schema_version WHERE version = 21").fetchone() is not None
 
 
 def test_migrate_v19_adds_ts_index_from_v18():
