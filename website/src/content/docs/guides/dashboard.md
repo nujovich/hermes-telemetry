@@ -16,7 +16,7 @@ Both surfaces expose the intelligence features (efficiency scores, smell detecti
 
 ## Standalone dashboard
 
-A self-contained HTML dashboard for people who prefer a visual interface over slash commands. It needs no web framework and no build step: it is the Python standard library, plus `pyyaml` for the budget features (without it the budget panel falls back to raw text), and Chart.js is served from a vendored local copy.
+A self-contained HTML dashboard for people who prefer a visual interface over slash commands. It needs no web framework and no build step: it is the Python standard library, plus `pyyaml` for the budget features (without it the budget panel falls back to raw text), and Chart.js is served from a vendored local copy. The page requests Chart.js from `cdn.jsdelivr.net` only if that copy fails to load.
 
 ### Run it
 
@@ -42,6 +42,16 @@ Then open `http://localhost:8765` in a browser. The dashboard reads the telemetr
 - **Soft-hidden deleted sessions:** sessions marked deleted in Hermes metadata are hidden from session tables by default. Aggregate historical totals stay intact.
 - **View time selector** (in the settings menu): All time (the default), Today, This week, This month, and several rolling ranges from the last 15 minutes up to the last year.
 - **Language toggle:** English, with a Russian translation. See [Dashboard i18n](/hermes-telemetry/internals/dashboard-i18n-enru-toggle/).
+
+### What it reads from Hermes
+
+Besides the telemetry files, the standalone dashboard reads a few Hermes files and never writes to them:
+
+- **Session ids**, from the `state.db` of every profile home, to hide sessions you deleted.
+- **Message counts**, from the `state.db` of the running profile, for the activity chart. The message text is never displayed or copied.
+- **Cron jobs**, from `cron/jobs.json`, plus the file names in `cron/output/` to date each run. The output files are not opened.
+
+For everything the plugin stores, reads and contacts, see [Data Access and Privacy](https://github.com/nujovich/hermes-telemetry#data-access-and-privacy) in the README.
 
 ### Auto-refresh
 
@@ -125,7 +135,7 @@ The plugin injects widgets into four slots of the Hermes shell.
 | `sessions:top` | Sessions | A pinned card with the most recent run that had real activity: cost, tokens in and out, and model. |
 | `cron:top` | Cron | Aggregate 7-day cron cost, plus a `N FAILED` badge when any job failed in the window. |
 | `header-right` | Header | Compact 24-hour spend and its percentage of the global daily cap. The badge turns destructive on a hard breach. |
-| `analytics:bottom` | Analytics | A daily cost chart. Chart.js is served from a vendored local asset, with a CDN fallback only. |
+| `analytics:bottom` | Analytics | A daily cost chart. Chart.js is served from a vendored local copy, never from a CDN. |
 
 [![sessions:top slot](https://github.com/nujovich/hermes-telemetry/raw/main/docs/plugin/07-slot-sessions-top.png)](https://github.com/nujovich/hermes-telemetry/raw/main/docs/plugin/07-slot-sessions-top.png)
 

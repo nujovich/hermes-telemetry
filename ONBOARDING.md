@@ -135,7 +135,7 @@ hermes-telemetry/
 │   └── serve.py         ← stdlib HTTP server, port 8765, --host flag.
 ├── tests/
 │   ├── conftest.py      ← Autouse HERMES_HOME isolation (see Test Isolation).
-│   └── test_*.py        ← 941 tests. All in-memory SQLite, no live gateway.
+│   └── test_*.py        ← 943 tests. All in-memory SQLite, no live gateway.
 ├── config.example.yaml  ← Annotated pricing.yaml example.
 └── budget.example.yaml  ← Annotated budget.yaml example.
 ```
@@ -2528,7 +2528,7 @@ enabled. Everything else is the plain top/bottom of the page content area.
 | `sessions:top` | Last-run summary card (cost · tokens · model). |
 | `cron:top` | 7-day cron cost + failure badge. |
 | `header-right` | 24h spend + budget level (variant=destructive on hard breach). |
-| `analytics:bottom` | Daily cost line chart (vendored Chart.js served locally; CDN fallback only). |
+| `analytics:bottom` | Daily cost line chart (vendored Chart.js, no CDN). |
 
 Four of the thirty-two available slots. `manifest.json` lists the same four,
 but that field is documentation only — the binding happens in `dist/index.js`
@@ -2573,6 +2573,20 @@ by the standalone dashboard itself first. `index.html` falls back to
 asset fails to load. This removes the main failure mode behind `Chart is not
 defined` on offline, filtered, or flaky networks while keeping a fallback path
 for manual recovery.
+
+The Hermes plugin bundle (`dist/index.js`) loads the same vendored file and has **no**
+CDN fallback: if the file fails to load, the `analytics:bottom` card shows a text notice.
+Until v0.11.1 it always fetched a floating `chart.js@4` from jsDelivr. The URL is resolved
+as `../vendor/chart.umd.min.js` against `document.currentScript.src`, never hardcoded:
+Hermes serves plugin assets at `<base path>/dashboard-plugins/[@<profile>/]<name>/<path>`
+(verified 2026-12-31 in `web/src/plugins/usePlugins.ts::pluginAssetUrl` and
+`hermes_cli/web_routers/dashboard_ui.py::serve_plugin_asset`, which only serves allowlisted
+suffixes, `.js` included). `currentScript` is only set while the bundle is being evaluated,
+so it is read once at the top. `dashboard/plugin_bundle.test.js` covers this and fails if
+the bundle contains any absolute URL; CI runs it as `Plugin bundle tests`.
+
+Any new outside request, or read outside the telemetry files, must be added to README
+§ *Data Access and Privacy* in the same PR: the Hermes plugin catalog requires it (rule 13).
 
 The dashboard still has no build step — the vendored asset is a checked-in
 static file, not a bundler output.
