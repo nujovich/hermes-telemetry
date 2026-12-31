@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.1] - 2026-12-31
+
+### Fixed
+
+- **The Hermes dashboard plugin no longer loads Chart.js from a CDN.** The daily cost
+  chart on the Analytics page always fetched the latest `chart.js@4` from
+  `cdn.jsdelivr.net`, although the docs said it used the local copy. It now uses the
+  copy shipped with the plugin (4.4.0) and works offline. If that file fails to load,
+  the card shows a text notice instead of contacting the CDN.
+- **The standalone dashboard opens Hermes's `state.db` read-only for message counts
+  too.** It only ever ran `SELECT` there, but the connection allowed writes.
+
+### Documentation
+
+- **New README section, "Data Access and Privacy".** It lists what the plugin stores,
+  what it reads and changes outside its own files, and which hosts it contacts.
+
 ## [0.11.0] - 2026-12-29
 
 ### Upgrade notes
@@ -1150,6 +1167,7 @@ brings both surfaces up to date in lockstep. Verified against
 - MIT License
 - README with architecture, usage, screenshots
 
+[0.11.1]: https://github.com/nujovich/hermes-telemetry/compare/v0.11.0...v0.11.1
 [0.11.0]: https://github.com/nujovich/hermes-telemetry/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/nujovich/hermes-telemetry/compare/v0.9.1...v0.10.0
 [0.9.1]: https://github.com/nujovich/hermes-telemetry/compare/v0.9.0...v0.9.1

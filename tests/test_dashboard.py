@@ -751,6 +751,28 @@ def test_parse_window_hours_supports_subhour_ranges(serve_module):
     assert serve_module._parse_window_hours("0") == 0.0
 
 
+def test_state_rows_cannot_write_to_hermes_state_db(serve_module, monkeypatch, tmp_path):
+    """state.db belongs to Hermes: the connection itself must refuse writes."""
+    state_db = tmp_path / "state.db"
+    _seed_state_db(state_db, [(1.0, "user", "u1")])
+    monkeypatch.setattr(serve_module, "STATE_DB_PATH", state_db)
+
+    with pytest.raises(sqlite3.OperationalError, match="readonly"):
+        serve_module._state_rows("DELETE FROM messages")
+
+    assert serve_module._state_rows("SELECT COUNT(*) AS n FROM messages") == [{"n": 1}]
+
+
+def test_state_rows_opens_home_with_uri_special_characters(serve_module, monkeypatch, tmp_path):
+    """A read-only open goes through a file: URI, so '?', '#' and '%' need escaping."""
+    home = tmp_path / "we?ird#100%"
+    home.mkdir()
+    _seed_state_db(home / "state.db", [(1.0, "user", "u1")])
+    monkeypatch.setattr(serve_module, "STATE_DB_PATH", home / "state.db")
+
+    assert serve_module._state_rows("SELECT COUNT(*) AS n FROM messages") == [{"n": 1}]
+
+
 @pytest.mark.skipif(sys.version_info < (3, 9), reason="zoneinfo requires Python 3.9+")
 def test_daily_token_chart_groups_by_viewer_timezone_day(serve_module, monkeypatch, tmp_path):
     state_db = tmp_path / "state.db"

@@ -58,6 +58,9 @@ jobs:
       - name: Dashboard i18n tests
         run: node --test dashboard/i18n.test.js
 
+      - name: Plugin bundle tests
+        run: node --test dashboard/plugin_bundle.test.js
+
       - name: Version sync — pyproject ↔ __init__ ↔ plugin.yaml ↔ manifest.json
         run: |
           python - <<'PY'

@@ -180,10 +180,20 @@ def _one(sql, params=()):
     return dict(r) if r else {}
 
 
+def _connect_state_db(path: Path) -> sqlite3.Connection:
+    """Open a Hermes ``state.db`` read-only: it is Hermes' file, never ours to write.
+
+    ``as_uri()`` escapes '?', '#' and '%' in the path, which a hand-built
+    ``file:<path>?mode=ro`` URI would misparse. ``resolve()`` first: ``as_uri()``
+    raises ValueError on a relative path (relative HERMES_TELEMETRY_HOME).
+    """
+    return sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
+
+
 def _state_rows(sql, params=()):
     if not STATE_DB_PATH.exists():
         return []
-    conn = sqlite3.connect(str(STATE_DB_PATH))
+    conn = _connect_state_db(STATE_DB_PATH)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA busy_timeout=5000")
     _register_sqlite_functions(conn)
@@ -452,11 +462,7 @@ def _active_hermes_session_ids():
             continue
         conn = None
         try:
-            # mode=ro: never mutate a profile state.db from a read-only dashboard.
-            # as_uri() escapes '?', '#' and '%' in the path, which a hand-built
-            # "file:<path>?mode=ro" URI would misparse. resolve() first: as_uri()
-            # raises ValueError on a relative path (relative HERMES_TELEMETRY_HOME).
-            conn = sqlite3.connect(state_db.resolve().as_uri() + "?mode=ro", uri=True)
+            conn = _connect_state_db(state_db)
             rows = conn.execute("SELECT id FROM sessions").fetchall()
             ids.update(str(row[0]) for row in rows)
             metadata_available = True

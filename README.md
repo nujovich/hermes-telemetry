@@ -16,7 +16,7 @@ A comprehensive telemetry plugin that captures real usage data, enforces budget 
 
 [![Hermes Agent](https://raw.githubusercontent.com/NousResearch/hermes-agent/HEAD/assets/banner.png)](https://raw.githubusercontent.com/NousResearch/hermes-agent/HEAD/assets/banner.png)
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://camo.githubusercontent.com/08cef40a9105b6526ca22088bc514fbfdbc9aac1ddbf8d4e6c750e3a88a44dca/68747470733a2f2f696d672e736869656c64732e696f2f62616467652f4c6963656e73652d4d49542d626c75652e737667) [![Tests: 941 passing](https://img.shields.io/badge/Tests-941%20passing-green.svg)](https://img.shields.io/badge/Tests-941%20passing-green.svg) [![Provider Support](https://img.shields.io/badge/Providers-OpenRouter-orange.svg)](https://img.shields.io/badge/Providers-OpenRouter-orange.svg) [![Challenge Entry](https://img.shields.io/badge/Hermes%20Agent-Challenge%20Entry-purple.svg)](https://camo.githubusercontent.com/d0c993fdf35127e435629279025d4b1892e351f5e04ce1547329686aa4223366/68747470733a2f2f696d672e736869656c64732e696f2f62616467652f4865726d65732532304167656e744d4368616c6c656e6765253230456e7472792d707572706c652e737667)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://camo.githubusercontent.com/08cef40a9105b6526ca22088bc514fbfdbc9aac1ddbf8d4e6c750e3a88a44dca/68747470733a2f2f696d672e736869656c64732e696f2f62616467652f4c6963656e73652d4d49542d626c75652e737667) [![Tests: 943 passing](https://img.shields.io/badge/Tests-943%20passing-green.svg)](https://img.shields.io/badge/Tests-943%20passing-green.svg) [![Provider Support](https://img.shields.io/badge/Providers-OpenRouter-orange.svg)](https://img.shields.io/badge/Providers-OpenRouter-orange.svg) [![Challenge Entry](https://img.shields.io/badge/Hermes%20Agent-Challenge%20Entry-purple.svg)](https://camo.githubusercontent.com/d0c993fdf35127e435629279025d4b1892e351f5e04ce1547329686aa4223366/68747470733a2f2f696d672e736869656c64732e696f2f62616467652f4865726d65732532304167656e744d4368616c6c656e6765253230456e7472792d707572706c652e737667)
 
 -----
 
@@ -87,6 +87,7 @@ LLM provider and tools
 - [Documentation](#documentation)
 - [Installation](#installation)
 - [Quick Start](#quick-start)
+- [Data Access and Privacy](#data-access-and-privacy)
 - [Running Tests](#running-tests)
 - [Comparison](#comparison)
 - [License](#license)
@@ -123,6 +124,57 @@ always an estimate computed from a local pricing table; see
 
 -----
 
+## Data Access and Privacy
+
+What the plugin stores, reads and contacts, so you can decide before installing. It has no
+usage reporting: it sends nothing to the author or to any analytics service. Budget and
+model notices (amounts spent, limits, model names) are added to the conversation, so
+your model provider sees those.
+
+**What it stores.** Tokens, cost, latency, model, provider and tool names, with the session,
+sender, profile and cron job they belong to, in `~/.hermes/telemetry/`. It never stores
+prompts, replies, tool arguments or tool results. Failed API calls keep the provider's error
+message, cut to 500 characters. The log of failed calls is pruned after 30 days
+([configurable](https://nujovich.github.io/hermes-telemetry/reference/configuration/#environment-variables));
+the rest stays until you delete it.
+
+**What it reads from Hermes, outside its own files:**
+
+|Data                                                       |Read by                               |Why                               |
+|-----------------------------------------------------------|--------------------------------------|----------------------------------|
+|Session ids, from the `state.db` of every profile home     |Standalone dashboard                  |Hide sessions you deleted         |
+|Number of messages per period, from the running profile's `state.db`|Standalone dashboard         |Activity chart. The message text is never displayed or copied|
+|Cron job list (`cron/jobs.json`) and the file names in `cron/output/`|Standalone dashboard        |Name the jobs and date their runs. The output files are not opened|
+|Mixture-of-Agents presets, from the Hermes config          |Plugin, when a session uses a preset  |Record which models ran           |
+|Each profile's `.env` and `config.yaml`                    |`hermes-telemetry sync-profiles` only |Find the shared telemetry home and check the plugin is enabled|
+
+The dashboard opens `state.db` read-only.
+
+**What it blocks or changes in Hermes:**
+
+- On first load it creates a budget of $5 a day and $100 a month. Once you go over it, every
+  tool call is blocked until the day or month ends. You can change the limits, or
+  [turn blocking off](https://nujovich.github.io/hermes-telemetry/getting-started/setup-wizard/#enforcement-mode)
+  with `observe` mode.
+- When a cron job goes over its own budget, the plugin also pauses that job. This does not
+  happen in `observe` mode either.
+- `hermes-telemetry sync-profiles --apply` sets `HERMES_TELEMETRY_HOME` in each profile's
+  `.env`. It runs only when you call it, and without `--apply` it only shows the changes.
+
+**What it contacts:**
+
+- `openrouter.ai/api/v1/models`, the public price list: on first load and then at most once a day.
+- Hermes's own price lookup for the models you use. Depending on the model, Hermes may ask
+  OpenRouter, models.dev or your provider's `/models` endpoint.
+- `cdn.jsdelivr.net`, for Chart.js: only from the standalone dashboard page, and only if its
+  local copy fails to load.
+
+The standalone dashboard runs only when you start it. It has no login, so it listens on
+`127.0.0.1` unless you pass `--host`. The plugin runs no shell commands; its only background
+work is a thread that watches `budget.yaml` for changes.
+
+-----
+
 ## Comparison
 
 |                  |hermes-telemetry|TokenTelemetry       |Martin Loop         |
@@ -146,13 +198,13 @@ pip install pytest pyyaml
 pytest tests/ -v
 ```
 
-**Test suite (941 tests, 941 passing):**
+**Test suite (943 tests, 943 passing):**
 
 |File                             |Tests|Coverage                                                                                                                       |
 |---------------------------------|-----|-------------------------------------------------------------------------------------------------------------------------------|
 |`test_db.py`                     |146  |Schema migrations (v1→v20, incl. the #89 known-free repair), CRUD, aggregations, concurrent WAL writes, `known_free_models`, pricing snapshots, subagent edges, turn identity + the failure ledger, ledger retention (v19 `ts` index, age prune, env policy), schema-version markers (v19 + v20), cache layer|
 |`test_pricing.py`                |107  |Cache/reasoning split, no double-counting of `prompt_tokens`, YAML overrides, prefix matching, provider-aware source guard, NIM seeds (incl. `nemotron-3-ultra` paid + `:free` suffix → $0 rule), subscription tag, unknown model handling, `is_explicitly_priced`, `get_known_free_models`, `snapshot_to_price`/`core_price` priority (core-pricing-primary)|
-|`test_dashboard.py`              |67   |HTML dashboard rendering, auto-refresh, chart data endpoints, viewer-timezone budget windows, cache layer (TTL / serve-stale), #128 shared-home visibility filter (`state.db` across profile homes, single-parameter `json_each` binding)  |
+|`test_dashboard.py`              |69   |HTML dashboard rendering, auto-refresh, chart data endpoints, viewer-timezone budget windows, cache layer (TTL / serve-stale), #128 shared-home visibility filter (`state.db` across profile homes, single-parameter `json_each` binding), read-only `state.db` access  |
 |`test_telemetry_cli.py`          |55   |CLI subcommands (stats incl. `errors`/budget/pricing/sync-profiles), all window variants, text + `--json` output, entry point smoke test, tracked exec bit on the standalone binary and the pre-commit hook, date-range label edge cases|
 |`test_budget.py`                 |47   |ok/soft/hard verdicts, estimated-to-soft degradation, anti-spam ledger, cron pause, per-scope routing, `/budget set` (default + per-profile/id override) hot-reload|
 |`test_dashboard_plugin_api.py`   |35   |Plugin dashboard API: per-profile scoping clauses, efficiency/smells/budget endpoints                                          |
@@ -192,7 +244,7 @@ pytest tests/ -v
 |`test_stats_profile_filter_eff_smells.py`|9 |`--profile` on the efficiency and smells slash views, incl. the `-` bucket|
 |`test_stats_profile_filter_cron_raw.py`|16 |`--profile` on cron and raw views (slash + CLI), `cost_by_job` / `recent_runs` / `unattributed_child_cost` filtering, empty-result labels, unfiltered default unchanged|
 
-Counts above are per-file collected totals, measured on this branch with `pytest tests/ -q` and the optional `fastapi` test dependency installed (941 collected; a py3.8 shell shows 933 passed + 8 skipped — the six zoneinfo-guarded tests and the two `Connection.setlimit` tests, which need Python 3.11+). CI installs only `pytest` + `pyyaml`, so `test_dashboard_plugin_api.py` skips there and the same command reports **906 passed, 35 skipped** on Python 3.11+ (computed: 941 - 35).
+Counts above are per-file collected totals, measured on this branch with `pytest tests/ -q` and the optional `fastapi` test dependency installed (943 collected; a py3.8 shell shows 935 passed + 8 skipped — the six zoneinfo-guarded tests and the two `Connection.setlimit` tests, which need Python 3.11+). CI installs only `pytest` + `pyyaml`, so `test_dashboard_plugin_api.py` and two tests in `test_telemetry_home_sites.py` skip there and the same command reports **906 passed, 37 skipped** on Python 3.11+.
 
 No live Hermes is required — all tests are self-contained with in-memory SQLite.
 

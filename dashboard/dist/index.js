@@ -35,15 +35,19 @@
   const fmtMs = (v) => (v ? `${Math.round(v)} ms` : "—");
   const pct = (v) => `${Number(v || 0).toFixed(1)}%`;
 
-  // ---- Chart.js, loaded once from CDN ------------------------------------
+  // ---- Chart.js, loaded once from the plugin's own vendored copy ----------
+  // Resolved against this bundle's URL, not a fixed path: Hermes may serve the
+  // plugin under a base path and an `@<profile>/` segment. currentScript is only
+  // set while this file is being evaluated, so read it here.
+  const BUNDLE_URL = document.currentScript && document.currentScript.src;
   let _chartReady = null;
   function ensureChart() {
     if (_chartReady) return _chartReady;
     _chartReady = new Promise((resolve, reject) => {
       const s = document.createElement("script");
-      s.src = "https://cdn.jsdelivr.net/npm/chart.js@4";
+      s.src = new URL("../vendor/chart.umd.min.js", BUNDLE_URL).href;
       s.onload = () => resolve(window.Chart);
-      s.onerror = () => reject(new Error("Chart.js CDN unreachable"));
+      s.onerror = () => reject(new Error("Chart.js could not be loaded"));
       document.head.appendChild(s);
     });
     return _chartReady;
@@ -486,7 +490,7 @@
       h(CardContent, null,
         degraded
           ? h("p", { className: "text-xs text-muted-foreground" },
-              "Chart.js unavailable (CDN blocked). The /telemetry tab has the same data in tabular form.")
+              "Chart.js could not be loaded. The /telemetry tab has the same data in tabular form.")
           : h("div", { style: { height: "240px" } }, h("canvas", { ref })),
       ),
     );
