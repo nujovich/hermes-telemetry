@@ -244,7 +244,7 @@ pytest tests/ -v
 |`test_stats_profile_filter_eff_smells.py`|9 |`--profile` on the efficiency and smells slash views, incl. the `-` bucket|
 |`test_stats_profile_filter_cron_raw.py`|16 |`--profile` on cron and raw views (slash + CLI), `cost_by_job` / `recent_runs` / `unattributed_child_cost` filtering, empty-result labels, unfiltered default unchanged|
 
-Counts above are per-file collected totals, measured on this branch with `pytest tests/ -q` and the optional `fastapi` test dependency installed (943 collected; a py3.8 shell shows 935 passed + 8 skipped — the six zoneinfo-guarded tests and the two `Connection.setlimit` tests, which need Python 3.11+). CI installs only `pytest` + `pyyaml`, so `test_dashboard_plugin_api.py` skips there and the same command reports **908 passed, 35 skipped** on Python 3.11+ (computed: 943 - 35).
+Counts above are per-file collected totals, measured on this branch with `pytest tests/ -q` and the optional `fastapi` test dependency installed (943 collected; a py3.8 shell shows 935 passed + 8 skipped — the six zoneinfo-guarded tests and the two `Connection.setlimit` tests, which need Python 3.11+). CI installs only `pytest` + `pyyaml`, so `test_dashboard_plugin_api.py` and two tests in `test_telemetry_home_sites.py` skip there and the same command reports **906 passed, 37 skipped** on Python 3.11+.
 
 No live Hermes is required — all tests are self-contained with in-memory SQLite.
 
